@@ -2,6 +2,7 @@ package org.bouncycastle.jce;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.math.BigInteger;
 
 import javax.crypto.Mac;
 import javax.crypto.SecretKey;
@@ -27,6 +28,10 @@ import org.bouncycastle.asn1.x509.DigestInfo;
  */
 public class PKCS12Util
 {
+    private static final BigInteger DEFAULT_MAX_IT_COUNT = BigInteger.valueOf(5000000);
+
+    static final String PKCS12_MAX_IT_COUNT_PROPERTY = "org.bouncycastle.pkcs12.max_it_count";
+
     /**
      * Just re-encode the outer layer of the PKCS#12 file to definite length encoding.
      *
@@ -80,7 +85,7 @@ public class PKCS12Util
         MacData mData = pfx.getMacData();
         try
         {
-            int itCount = mData.getIterationCount().intValue();
+            int itCount = validateIterationCount(mData.getIterationCount());
             byte[] data = ASN1OctetString.getInstance(info.getContent()).getOctets();
             byte[] res = calculatePbeMac(mData.getMac().getAlgorithmId().getObjectId(), mData.getSalt(), itCount, passwd, data, provider);
 
@@ -101,6 +106,58 @@ public class PKCS12Util
         dOut.writeObject(pfx);
         
         return bOut.toByteArray();
+    }
+
+    /**
+     * Check a PKCS#12 iteration count read from a file: it must not be negative, fit in an int and
+     * not be greater than org.bouncycastle.pkcs12.max_it_count (default 5000000).
+     */
+    public static int validateIterationCount(BigInteger ic)
+    {
+        if (ic.signum() < 0)
+        {
+            throw new IllegalStateException("negative iteration count found");
+        }
+        if (ic.bitLength() > 31)
+        {
+            throw new IllegalStateException("iteration counts >= 2^31 are not suppported");
+        }
+
+        BigInteger max = getMaxIterationCount();
+
+        if (ic.compareTo(max) > 0)
+        {
+            throw new IllegalStateException("iteration count " + ic + " greater than " + max);
+        }
+
+        return ic.intValue();
+    }
+
+    private static BigInteger getMaxIterationCount()
+    {
+        String value;
+        try
+        {
+            value = System.getProperty(PKCS12_MAX_IT_COUNT_PROPERTY);
+        }
+        catch (SecurityException e)
+        {
+            return DEFAULT_MAX_IT_COUNT;
+        }
+
+        if (value == null)
+        {
+            return DEFAULT_MAX_IT_COUNT;
+        }
+
+        try
+        {
+            return new BigInteger(value.trim());
+        }
+        catch (NumberFormatException e)
+        {
+            return DEFAULT_MAX_IT_COUNT;
+        }
     }
 
     private static byte[] calculatePbeMac(
