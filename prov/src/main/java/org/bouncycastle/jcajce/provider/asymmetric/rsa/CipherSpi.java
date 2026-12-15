@@ -34,6 +34,7 @@ import org.bouncycastle.crypto.params.RSAKeyParameters;
 import org.bouncycastle.crypto.params.RSAPrivateCrtKeyParameters;
 import org.bouncycastle.crypto.tls.TlsRSAUtils;
 import org.bouncycastle.jcajce.provider.asymmetric.util.BaseCipherSpi;
+import org.bouncycastle.jcajce.provider.util.BadBlockException;
 import org.bouncycastle.jcajce.provider.util.DigestFactory;
 import org.bouncycastle.jcajce.spec.TLSRSAPremasterSecretParameterSpec;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
@@ -505,7 +506,7 @@ public class CipherSpi
         }
         catch (InvalidCipherTextException e)
         {
-            throw new BadPaddingException(e.getMessage());
+            throw new BadBlockException("unable to decrypt block", e);
         }
 
         if (out == null)
@@ -559,7 +560,7 @@ public class CipherSpi
         }
         catch (InvalidCipherTextException e)
         {
-            throw new BadPaddingException(e.getMessage());
+            throw new BadBlockException("unable to decrypt block", e);
         }
         finally
         {
