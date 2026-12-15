@@ -7,6 +7,7 @@ import java.io.ObjectOutputStream;
 import java.math.BigInteger;
 import java.security.AlgorithmParameterGenerator;
 import java.security.AlgorithmParameters;
+import java.security.InvalidKeyException;
 import java.security.Key;
 import java.security.KeyFactory;
 import java.security.KeyPair;
@@ -848,6 +849,64 @@ public class DHTest
         }
     }
 
+    private void testInvalidPublicKey()
+        throws Exception
+    {
+        KeyPairGenerator keyGen = KeyPairGenerator.getInstance("DH", "BC");
+
+        keyGen.initialize(new DHParameterSpec(p512, g512));
+
+        KeyPair kp = keyGen.generateKeyPair();
+
+        KeyFactory kFact = KeyFactory.getInstance("DH", "BC");
+        KeyAgreement agreement = KeyAgreement.getInstance("DH", "BC");
+
+        // values outside [2, p-2] - including 1 and the order-2 element p-1 - must be rejected.
+        BigInteger one = BigInteger.valueOf(1);
+        BigInteger[] badY = new BigInteger[]{ BigInteger.valueOf(0), one, p512.subtract(one), p512, p512.add(one) };
+        for (int i = 0; i != badY.length; i++)
+        {
+            agreement.init(kp.getPrivate());
+
+            try
+            {
+                agreement.doPhase(kFact.generatePublic(new DHPublicKeySpec(badY[i], p512, g512)), true);
+                fail("DH KeyAgreement accepted invalid public key " + badY[i]);
+            }
+            catch (InvalidKeyException e)
+            {
+                if (!"Invalid DH PublicKey".equals(e.getMessage()))
+                {
+                    fail("wrong message for Y " + badY[i] + ": " + e.getMessage());
+                }
+            }
+        }
+
+        // p = 103 and Y = 46, an in-range element of order 3: with private value 6 the shared key is 1.
+        BigInteger toyP = BigInteger.valueOf(103);
+        BigInteger toyG = BigInteger.valueOf(5);
+
+        agreement.init(kFact.generatePrivate(new DHPrivateKeySpec(BigInteger.valueOf(6), toyP, toyG)));
+
+        try
+        {
+            agreement.doPhase(kFact.generatePublic(new DHPublicKeySpec(BigInteger.valueOf(46), toyP, toyG)), true);
+            fail("DH KeyAgreement accepted a shared key of 1");
+        }
+        catch (InvalidKeyException e)
+        {
+            if (!"Shared key can't be 1".equals(e.getMessage()))
+            {
+                fail("wrong message for shared key of 1: " + e.getMessage());
+            }
+        }
+
+        // a valid peer key is still accepted.
+        agreement.init(kp.getPrivate());
+        agreement.doPhase(keyGen.generateKeyPair().getPublic(), true);
+        agreement.generateSecret();
+    }
+
     private void testConfig()
     {
         ConfigurableProvider prov = new BouncyCastleProvider();
@@ -977,6 +1036,7 @@ public class DHTest
         testDESAndDESede(g768, p768);
         testInitialise();
         testSmallSecret();
+        testInvalidPublicKey();
         testConfig();
     }
 

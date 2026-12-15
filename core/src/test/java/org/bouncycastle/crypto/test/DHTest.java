@@ -4,17 +4,25 @@ import java.math.BigInteger;
 import java.security.SecureRandom;
 
 import org.bouncycastle.crypto.AsymmetricCipherKeyPair;
+import org.bouncycastle.crypto.InvalidCipherTextException;
 import org.bouncycastle.crypto.agreement.DHAgreement;
 import org.bouncycastle.crypto.agreement.DHBasicAgreement;
 import org.bouncycastle.crypto.agreement.DHStandardGroups;
+import org.bouncycastle.crypto.digests.SHA1Digest;
+import org.bouncycastle.crypto.engines.IESEngine;
 import org.bouncycastle.crypto.generators.DHBasicKeyPairGenerator;
 import org.bouncycastle.crypto.generators.DHKeyPairGenerator;
 import org.bouncycastle.crypto.generators.DHParametersGenerator;
+import org.bouncycastle.crypto.generators.KDF2BytesGenerator;
+import org.bouncycastle.crypto.macs.HMac;
 import org.bouncycastle.crypto.params.DHKeyGenerationParameters;
 import org.bouncycastle.crypto.params.DHParameters;
 import org.bouncycastle.crypto.params.DHPrivateKeyParameters;
 import org.bouncycastle.crypto.params.DHPublicKeyParameters;
+import org.bouncycastle.crypto.params.IESParameters;
 import org.bouncycastle.crypto.params.ParametersWithRandom;
+import org.bouncycastle.crypto.parsers.DHIESPublicKeyParser;
+import org.bouncycastle.util.BigIntegers;
 import org.bouncycastle.util.test.SimpleTest;
 
 public class DHTest
@@ -407,6 +415,181 @@ public class DHTest
         }
     }
 
+    private void testInvalidPublicKey()
+    {
+        DHParameters dhParams = new DHParameters(p512, g512);
+        BigInteger one = BigInteger.valueOf(1);
+
+        // values outside [2, p-2] - including 1 and the order-2 element p-1 - must be rejected.
+        BigInteger[] badY = new BigInteger[]{ BigInteger.valueOf(-1), BigInteger.valueOf(0), one,
+            p512.subtract(one), p512, p512.add(one) };
+        for (int i = 0; i != badY.length; i++)
+        {
+            try
+            {
+                new DHPublicKeyParameters(badY[i], dhParams);
+                fail("DHPublicKeyParameters accepted invalid Y " + badY[i]);
+            }
+            catch (IllegalArgumentException e)
+            {
+                if (!"invalid DH public key".equals(e.getMessage()))
+                {
+                    fail("wrong message for Y " + badY[i] + ": " + e.getMessage());
+                }
+            }
+        }
+
+        try
+        {
+            new DHPublicKeyParameters(null, dhParams);
+            fail("DHPublicKeyParameters accepted null Y");
+        }
+        catch (NullPointerException e)
+        {
+            if (!"y value cannot be null".equals(e.getMessage()))
+            {
+                fail("wrong message for null Y: " + e.getMessage());
+            }
+        }
+
+        // the boundary values are still accepted.
+        new DHPublicKeyParameters(BigInteger.valueOf(2), dhParams);
+        new DHPublicKeyParameters(p512.subtract(BigInteger.valueOf(2)), dhParams);
+
+        // with q available, Y must lie in the order-q subgroup. p = 103, p - 1 = 2 * 3 * 17:
+        // 64 = 2^6 has order 17, 46 has order 3.
+        DHParameters groupParams = new DHParameters(BigInteger.valueOf(103), BigInteger.valueOf(64), BigInteger.valueOf(17));
+
+        new DHPublicKeyParameters(BigInteger.valueOf(64), groupParams);
+
+        try
+        {
+            new DHPublicKeyParameters(BigInteger.valueOf(46), groupParams);
+            fail("DHPublicKeyParameters accepted Y outside the order-q subgroup");
+        }
+        catch (IllegalArgumentException e)
+        {
+            if (!"Y value does not appear to be in correct group".equals(e.getMessage()))
+            {
+                fail("wrong message for out-of-subgroup Y: " + e.getMessage());
+            }
+        }
+
+        // 1 lies in every subgroup, so the range check must catch it even when q is known.
+        try
+        {
+            new DHPublicKeyParameters(one, groupParams);
+            fail("DHPublicKeyParameters accepted Y = 1 with q");
+        }
+        catch (IllegalArgumentException e)
+        {
+            // expected
+        }
+    }
+
+    private void testSharedKeyOfOne()
+    {
+        // p = 103 and Y = 46, an in-range element of order 3: any private value divisible by 3 makes
+        // the shared value 1, revealing information about our private key to the peer.
+        // l = 2 limits generated private values to {2, 3}, so the ephemeral 5^x (25 or 22) stays a
+        // valid public value for this toy group.
+        BigInteger p = BigInteger.valueOf(103);
+        DHParameters toyParams = new DHParameters(p, BigInteger.valueOf(5), null, 0, 2);
+        DHPublicKeyParameters weakPub = new DHPublicKeyParameters(BigInteger.valueOf(46), toyParams);
+
+        DHBasicAgreement basic = new DHBasicAgreement();
+        basic.init(new DHPrivateKeyParameters(BigInteger.valueOf(6), toyParams));
+
+        try
+        {
+            basic.calculateAgreement(weakPub);
+            fail("DHBasicAgreement returned a shared key of 1");
+        }
+        catch (IllegalStateException e)
+        {
+            if (!"Shared key can't be 1".equals(e.getMessage()))
+            {
+                fail("wrong message for DHBasicAgreement: " + e.getMessage());
+            }
+        }
+
+        // DHAgreement raises the peer's Y to a fresh random private value in {2, 3}; whenever it is 3
+        // the shared value would be 1, so over many runs that case must be seen and rejected.
+        BigInteger x = BigInteger.valueOf(5);
+        BigInteger message = BigInteger.valueOf(2);
+        BigInteger leak = message.modPow(x, p);
+
+        DHAgreement dh = new DHAgreement();
+        dh.init(new DHPrivateKeyParameters(x, toyParams));
+
+        int rejected = 0;
+        for (int i = 0; i != 100; i++)
+        {
+            dh.calculateMessage();
+
+            try
+            {
+                BigInteger k = dh.calculateAgreement(weakPub, message);
+                if (k.equals(leak))
+                {
+                    fail("DHAgreement used a shared value of 1");
+                }
+            }
+            catch (IllegalStateException e)
+            {
+                if (!"Shared key can't be 1".equals(e.getMessage()))
+                {
+                    fail("wrong message for DHAgreement: " + e.getMessage());
+                }
+                rejected++;
+            }
+        }
+
+        if (rejected == 0)
+        {
+            fail("DHAgreement never rejected a shared value of 1");
+        }
+    }
+
+    private void testIESInvalidEphemeralKey()
+    {
+        DHKeyPairGenerator kpGen = getDHKeyPairGenerator(g512, p512);
+        AsymmetricCipherKeyPair pair = kpGen.generateKeyPair();
+        DHParameters dhParams = ((DHPublicKeyParameters)pair.getPublic()).getParameters();
+
+        byte[] d = new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 };
+        byte[] e = new byte[] { 8, 7, 6, 5, 4, 3, 2, 1 };
+        int vLen = (p512.bitLength() + 7) / 8;
+
+        BigInteger one = BigInteger.valueOf(1);
+        BigInteger[] badY = new BigInteger[]{ BigInteger.valueOf(0), one, p512.subtract(one), p512 };
+        for (int i = 0; i != badY.length; i++)
+        {
+            byte[] cipherText = new byte[vLen + 40];
+            System.arraycopy(BigIntegers.asUnsignedByteArray(vLen, badY[i]), 0, cipherText, 0, vLen);
+
+            IESEngine ies = new IESEngine(
+                new DHBasicAgreement(),
+                new KDF2BytesGenerator(new SHA1Digest()),
+                new HMac(new SHA1Digest()));
+
+            ies.init(pair.getPrivate(), new IESParameters(d, e, 64), new DHIESPublicKeyParser(dhParams));
+
+            try
+            {
+                ies.processBlock(cipherText, 0, cipherText.length);
+                fail("IESEngine accepted invalid ephemeral key " + badY[i]);
+            }
+            catch (InvalidCipherTextException ex)
+            {
+                if (ex.getMessage() == null || !ex.getMessage().startsWith("unable to recover ephemeral public key"))
+                {
+                    fail("IESEngine did not reject invalid ephemeral key " + badY[i] + ": " + ex.getMessage());
+                }
+            }
+        }
+    }
+
     public void performTest()
     {
         testDHBasic(512, 0, g512, p512);
@@ -424,6 +607,12 @@ public class DHTest
         testBounds();
 
         testMaliciousMessage();
+
+        testInvalidPublicKey();
+
+        testSharedKeyOfOne();
+
+        testIESInvalidEphemeralKey();
 
         //
         // generation test.
