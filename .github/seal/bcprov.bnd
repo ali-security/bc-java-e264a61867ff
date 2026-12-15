@@ -1,0 +1,8 @@
+# bnd 2.2.0 wrap instructions for bcprov-jdk15on 1.51. They reproduce the OSGi headers
+# of the public bcprov-jdk15on-1.51.jar manifest (Bundle-*, Export-Package, Import-Package).
+Bundle-Name: bcprov
+Bundle-SymbolicName: bcprov
+Bundle-Version: 1.51
+Bundle-RequiredExecutionEnvironment: J2SE-1.5, JavaSE-1.6, JavaSE-1.7, JavaSE-1.8
+Export-Package: org.bouncycastle.*;version=1.51
+Import-Package: *;resolution:=optional
