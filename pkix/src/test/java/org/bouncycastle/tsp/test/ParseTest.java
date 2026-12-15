@@ -385,7 +385,16 @@ public class ParseTest
 
         unacceptableResponseParse(unacceptablePolicy);
 
-        generalizedTimeParse(generalizedTime);
+        try
+        {
+            // response contains non-minimally encoded INTEGERs - no longer accepted.
+            generalizedTimeParse(generalizedTime);
+            fail("malformed integer encoding not detected");
+        }
+        catch (IOException e)
+        {
+            // expected
+        }
 
         v2SigningResponseParse(v2SigningCertResponse);
     }
