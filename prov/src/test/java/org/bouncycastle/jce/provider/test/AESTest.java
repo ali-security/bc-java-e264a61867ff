@@ -4,8 +4,14 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.security.Key;
+import java.security.Provider;
 import java.security.Security;
+import java.util.IdentityHashMap;
+import java.util.Iterator;
+import java.util.Map;
 
 import javax.crypto.Cipher;
 import javax.crypto.CipherInputStream;
@@ -15,6 +21,8 @@ import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 import org.bouncycastle.asn1.nist.NISTObjectIdentifiers;
+import org.bouncycastle.crypto.engines.AESEngine;
+import org.bouncycastle.crypto.engines.AESFastEngine;
 import org.bouncycastle.crypto.prng.FixedSecureRandom;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.bouncycastle.util.encoders.Hex;
@@ -336,6 +344,113 @@ public class AESTest
         }
     }
 
+    /**
+     * The provider's AES ciphers and MACs must not be built on AESFastEngine, whose large
+     * key-independent lookup tables leak the key through cache timing.
+     */
+    private void engineSelectionTest()
+        throws Exception
+    {
+        Provider prov = Security.getProvider("BC");
+        int checked = 0;
+
+        for (Iterator it = prov.getServices().iterator(); it.hasNext();)
+        {
+            Provider.Service service = (Provider.Service)it.next();
+            String type = service.getType();
+            String className = service.getClassName();
+
+            if (!type.equals("Cipher") && !type.equals("Mac"))
+            {
+                continue;
+            }
+            if (!className.startsWith("org.bouncycastle.jcajce.provider.symmetric.AES$")
+                && service.getAlgorithm().toUpperCase().indexOf("AES") < 0)
+            {
+                continue;
+            }
+
+            Object spi = Class.forName(className).newInstance();
+
+            if (containsInstanceOf(spi, AESFastEngine.class, new IdentityHashMap()))
+            {
+                fail(type + "." + service.getAlgorithm() + " (" + className + ") uses AESFastEngine");
+            }
+
+            checked++;
+        }
+
+        if (checked == 0)
+        {
+            fail("no AES services found to check");
+        }
+
+        // make sure the search can see the engine at all.
+        Object ecb = Class.forName(prov.getService("Cipher", "AES").getClassName()).newInstance();
+
+        if (!containsInstanceOf(ecb, AESEngine.class, new IdentityHashMap()))
+        {
+            fail("Cipher.AES not built on AESEngine");
+        }
+    }
+
+    private static boolean containsInstanceOf(Object obj, Class target, Map visited)
+        throws IllegalAccessException
+    {
+        if (obj == null || visited.containsKey(obj))
+        {
+            return false;
+        }
+        visited.put(obj, obj);
+
+        if (target.isInstance(obj))
+        {
+            return true;
+        }
+
+        Class clazz = obj.getClass();
+
+        if (clazz.isArray())
+        {
+            if (!clazz.getComponentType().isPrimitive())
+            {
+                Object[] elements = (Object[])obj;
+
+                for (int i = 0; i != elements.length; i++)
+                {
+                    if (containsInstanceOf(elements[i], target, visited))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        for (; clazz != null && clazz.getName().startsWith("org.bouncycastle."); clazz = clazz.getSuperclass())
+        {
+            Field[] fields = clazz.getDeclaredFields();
+
+            for (int i = 0; i != fields.length; i++)
+            {
+                if (Modifier.isStatic(fields[i].getModifiers()) || fields[i].getType().isPrimitive())
+                {
+                    continue;
+                }
+
+                fields[i].setAccessible(true);
+
+                if (containsInstanceOf(fields[i].get(obj), target, visited))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     public void performTest()
         throws Exception
     {
@@ -411,6 +526,8 @@ public class AESTest
         ccmTest();
         gcmTest();
         ocbTest();
+
+        engineSelectionTest();
     }
 
     public static void main(

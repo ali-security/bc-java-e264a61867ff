@@ -1,5 +1,6 @@
 package org.bouncycastle.crypto.test;
 
+import java.lang.reflect.Field;
 import java.security.SecureRandom;
 
 import org.bouncycastle.crypto.BlockCipher;
@@ -388,6 +389,73 @@ public class AESTest
         }
     }
 
+    /**
+     * The final round must look up a per-instance copy of the S-box, not the shared static
+     * table, so the cache lines it touches are not shared with other users of the class.
+     */
+    private void sBoxCopyTest()
+        throws Exception
+    {
+        Field sField = AESEngine.class.getDeclaredField("s");
+        Field sBoxField = AESEngine.class.getDeclaredField("S");
+        Field invSBoxField = AESEngine.class.getDeclaredField("Si");
+
+        sField.setAccessible(true);
+        sBoxField.setAccessible(true);
+        invSBoxField.setAccessible(true);
+
+        byte[] sBox = (byte[])sBoxField.get(null);
+        byte[] invSBox = (byte[])invSBoxField.get(null);
+
+        KeyParameter key = new KeyParameter(Hex.decode("000102030405060708090a0b0c0d0e0f"));
+
+        AESEngine enc1 = new AESEngine();
+        AESEngine enc2 = new AESEngine();
+        AESEngine dec = new AESEngine();
+
+        enc1.init(true, key);
+        enc2.init(true, key);
+        dec.init(false, key);
+
+        byte[] encS1 = (byte[])sField.get(enc1);
+        byte[] encS2 = (byte[])sField.get(enc2);
+        byte[] decS = (byte[])sField.get(dec);
+
+        if (encS1 == null || encS1 == sBox || !areEqual(encS1, sBox))
+        {
+            fail("encryption does not use a private copy of S");
+        }
+
+        if (encS1 == encS2)
+        {
+            fail("S-box copy shared between engine instances");
+        }
+
+        if (decS == null || decS == invSBox || !areEqual(decS, invSBox))
+        {
+            fail("decryption does not use a private copy of Si");
+        }
+
+        // FIPS-197 C.1 through the copied tables
+        byte[] plain = Hex.decode("00112233445566778899aabbccddeeff");
+        byte[] cipher = Hex.decode("69c4e0d86a7b0430d8cdb78070b4c55a");
+        byte[] out = new byte[16];
+
+        enc1.processBlock(plain, 0, out, 0);
+
+        if (!areEqual(cipher, out))
+        {
+            fail("FIPS-197 C.1 encryption failed");
+        }
+
+        dec.processBlock(cipher, 0, out, 0);
+
+        if (!areEqual(plain, out))
+        {
+            fail("FIPS-197 C.1 decryption failed");
+        }
+    }
+
     public void performTest()
         throws Exception
     {
@@ -432,6 +500,8 @@ public class AESTest
         testNullCFB();
 
         skipTest();
+
+        sBoxCopyTest();
     }
 
     public static void main(
