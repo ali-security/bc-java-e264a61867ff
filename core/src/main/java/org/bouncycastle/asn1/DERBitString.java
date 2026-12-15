@@ -303,13 +303,25 @@ public class DERBitString
         }
 
         int padBits = stream.read();
-        byte[] data = new byte[length - 1];
+        byte[] data;
 
-        if (data.length != 0)
+        if (stream instanceof DefiniteLengthInputStream)
         {
-            if (Streams.readFully(stream, data) != data.length)
+            // grow the buffer as content arrives rather than allocating new byte[length - 1] from
+            // the untrusted header up front, so a short crafted BIT STRING header cannot drive a
+            // heap-sized allocation before any data is read (CWE-789).
+            data = ((DefiniteLengthInputStream)stream).toByteArray();
+        }
+        else
+        {
+            data = new byte[length - 1];
+
+            if (data.length != 0)
             {
-                throw new EOFException("EOF encountered in middle of BIT STRING");
+                if (Streams.readFully(stream, data) != data.length)
+                {
+                    throw new EOFException("EOF encountered in middle of BIT STRING");
+                }
             }
         }
 
