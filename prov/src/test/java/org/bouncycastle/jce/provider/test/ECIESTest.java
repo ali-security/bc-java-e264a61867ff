@@ -3,6 +3,7 @@ package org.bouncycastle.jce.provider.test;
 import java.security.InvalidAlgorithmParameterException;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.security.Security;
 
@@ -21,6 +22,7 @@ import org.bouncycastle.jce.interfaces.ECPrivateKey;
 import org.bouncycastle.jce.interfaces.ECPublicKey;
 import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.bouncycastle.jce.spec.IESParameterSpec;
+import org.bouncycastle.util.Arrays;
 import org.bouncycastle.util.encoders.Hex;
 import org.bouncycastle.util.test.SimpleTest;
 
@@ -74,19 +76,10 @@ public class ECIESTest
                 new HMac(new SHA1Digest()),
                 new PaddedBufferedBlockCipher(new DESEngine())));  
     
-        params = new IESParameterSpec(derivation, encoding, 128, 128);
+        params = new IESParameterSpec(derivation, encoding, 128, 128, Hex.decode("0001020304050607"));
       
         // Testing ECIES with default curve using DES
         g = KeyPairGenerator.getInstance("EC", "BC");
-        doTest("default", g, "ECIESwithDESEDE", params);
-        
-        // Testing ECIES with 192-bit curve using DES
-        g.initialize(192, new SecureRandom());
-        doTest("192-bit", g, "ECIESwithDESEDE", params);
-        
-        // Testing ECIES with 256-bit curve using DES
-        g.initialize(256, new SecureRandom());
-        doTest("256-bit", g, "ECIESwithDESEDE", params);
 
         // Testing ECIES with 256-bit curve using DES-CBC
         g.initialize(256, new SecureRandom());
@@ -111,21 +104,9 @@ public class ECIESTest
             }
         }
 
-        c1 = new org.bouncycastle.jcajce.provider.asymmetric.ec.IESCipher.ECIESwithAES();
-        c2 = new org.bouncycastle.jcajce.provider.asymmetric.ec.IESCipher.ECIESwithAES();
-        params = new IESParameterSpec(derivation, encoding, 128, 128);
-        
-        // Testing ECIES with default curve using AES 
-        g = KeyPairGenerator.getInstance("EC", "BC");
-        doTest("default", g, "ECIESwithAES", params);
-        
-        // Testing ECIES with 192-bit curve using AES
-        g.initialize(192, new SecureRandom());
-        doTest("192-bit", g, "ECIESwithAES", params);
-        
-        // Testing ECIES with 256-bit curve using AES
-        g.initialize(256, new SecureRandom());
-        doTest("256-bit", g, "ECIESwithAES", params);
+        c1 = new org.bouncycastle.jcajce.provider.asymmetric.ec.IESCipher.ECIESwithAESCBC();
+        c2 = new org.bouncycastle.jcajce.provider.asymmetric.ec.IESCipher.ECIESwithAESCBC();
+        params = new IESParameterSpec(derivation, encoding, 128, 128, Hex.decode("000102030405060708090a0b0c0d0e0f"));
 
         // Testing ECIES with 256-bit curve using AES-CBC
         g.initialize(256, new SecureRandom());
@@ -148,6 +129,89 @@ public class ECIESTest
             {
                 fail("AES wrong message!");
             }
+        }
+
+        KeyPair       keyPair = g.generateKeyPair();
+        ECPublicKey pub = (ECPublicKey)keyPair.getPublic();
+        ECPrivateKey priv = (ECPrivateKey)keyPair.getPrivate();
+
+        Cipher c = Cipher.getInstance("ECIESwithAES-CBC", "BC");
+
+        try
+        {
+            c.init(Cipher.ENCRYPT_MODE, pub, new IESParameterSpec(derivation, encoding, 128, 128, null));
+
+            fail("no exception");
+        }
+        catch (InvalidAlgorithmParameterException e)
+        {
+            isTrue("message ", "NONCE in IES Parameters needs to be 16 bytes long".equals(e.getMessage()));
+        }
+
+        try
+        {
+            c.init(Cipher.DECRYPT_MODE, priv);
+
+            fail("no exception");
+        }
+        catch (IllegalArgumentException e)
+        {
+            isTrue("message ", "cannot handle supplied parameter spec: NONCE in IES Parameters needs to be 16 bytes long".equals(e.getMessage()));
+        }
+
+        try
+        {
+            c.init(Cipher.DECRYPT_MODE, priv, new IESParameterSpec(derivation, encoding, 128, 128, null));
+
+            fail("no exception");
+        }
+        catch (InvalidAlgorithmParameterException e)
+        {
+            isTrue("message ", "NONCE in IES Parameters needs to be 16 bytes long".equals(e.getMessage()));
+        }
+
+        noSuchCipherTest();
+    }
+
+    private void noSuchCipherTest()
+        throws Exception
+    {
+        // ECB mode based ECIES ciphers are no longer supported
+        String[] ecbCiphers = new String[] { "ECIESwithAES", "ECIESWITHAES", "ECIESwithDESEDE", "ECIESWITHDESEDE" };
+
+        for (int i = 0; i != ecbCiphers.length; i++)
+        {
+            try
+            {
+                Cipher.getInstance(ecbCiphers[i], "BC");
+
+                fail(ecbCiphers[i] + " cipher found");
+            }
+            catch (NoSuchAlgorithmException e)
+            {
+                // expected
+            }
+        }
+
+        // the remaining block cipher based ECIES ciphers must use a fresh IV (CBC mode)
+        KeyPairGenerator g = KeyPairGenerator.getInstance("EC", "BC");
+        g.initialize(256, new SecureRandom());
+
+        KeyPair keyPair = g.generateKeyPair();
+
+        String[] cbcNames = { "ECIESwithAES-CBC", "ECIESWITHDESEDE-CBC" };
+        int[] ivLengths = { 16, 8 };
+
+        for (int i = 0; i != cbcNames.length; i++)
+        {
+            Cipher c1 = Cipher.getInstance(cbcNames[i], "BC");
+            Cipher c2 = Cipher.getInstance(cbcNames[i], "BC");
+
+            c1.init(Cipher.ENCRYPT_MODE, keyPair.getPublic(), new SecureRandom());
+            c2.init(Cipher.ENCRYPT_MODE, keyPair.getPublic(), new SecureRandom());
+
+            isTrue(cbcNames[i] + " no IV generated", c1.getIV() != null && c1.getIV().length == ivLengths[i]);
+            isTrue(cbcNames[i] + " IV reused", !Arrays.areEqual(c1.getIV(), c2.getIV()));
         }
     }
 
@@ -180,7 +244,10 @@ public class ECIESTest
 
         // Testing with null parameters and DHAES mode off
         c1.init(Cipher.ENCRYPT_MODE, Pub, new SecureRandom());
-        c2.init(Cipher.DECRYPT_MODE, Priv, new SecureRandom());
+        c2.init(Cipher.DECRYPT_MODE, Priv, c1.getParameters());
+
+        isTrue("nonce mismatch", Arrays.areEqual(c1.getIV(), c2.getIV()));
+
         out1 = c1.doFinal(message, 0, message.length);
         out2 = c2.doFinal(out1, 0, out1.length);
         if (!areEqual(out2, message))
@@ -189,7 +256,7 @@ public class ECIESTest
         
         // Testing with given parameters and DHAES mode off
         c1.init(Cipher.ENCRYPT_MODE, Pub, p, new SecureRandom());
-        c2.init(Cipher.DECRYPT_MODE, Priv, p, new SecureRandom());
+        c2.init(Cipher.DECRYPT_MODE, Priv, p);
         out1 = c1.doFinal(message, 0, message.length);
         out2 = c2.doFinal(out1, 0, out1.length);
         if (!areEqual(out2, message))

@@ -106,6 +106,10 @@ public class IESCipher
 
     public byte[] engineGetIV()
     {
+        if (engineSpec != null)
+        {
+            return engineSpec.getNonce();
+        }
         return null;
     }
 
@@ -257,7 +261,13 @@ public class IESCipher
         // Use default parameters (including cipher key size) if none are specified
         if (engineSpec == null)
         {
-            this.engineSpec = IESUtil.guessParameterSpec(engine);
+            byte[] nonce = null;
+            if (ivLength != 0 && opmode == Cipher.ENCRYPT_MODE)
+            {
+                nonce = new byte[ivLength];
+                random.nextBytes(nonce);
+            }
+            this.engineSpec = IESUtil.guessParameterSpec(engine, nonce);
         }
         else if (engineSpec instanceof IESParameterSpec)
         {
@@ -270,16 +280,9 @@ public class IESCipher
 
         byte[] nonce = this.engineSpec.getNonce();
 
-        if (nonce != null)
+        if (ivLength != 0 && (nonce == null || nonce.length != ivLength))
         {
-            if (ivLength == 0)
-            {
-                throw new InvalidAlgorithmParameterException("NONCE present in IES Parameters when none required");
-            }
-            else if (nonce.length != ivLength)
-            {
-                throw new InvalidAlgorithmParameterException("NONCE in IES Parameters needs to be " + ivLength + " bytes long");
-            }
+            throw new InvalidAlgorithmParameterException("NONCE in IES Parameters needs to be " + ivLength + " bytes long");
         }
 
         // Parse the recipient's key
@@ -344,7 +347,7 @@ public class IESCipher
         }
         catch (InvalidAlgorithmParameterException e)
         {
-            throw new IllegalArgumentException("can't handle supplied parameter spec");
+            throw new IllegalArgumentException("cannot handle supplied parameter spec: " + e.getMessage());
         }
 
     }
@@ -499,30 +502,6 @@ public class IESCipher
             super(new IESEngine(new ECDHBasicAgreement(),
                 new KDF2BytesGenerator(new SHA1Digest()),
                 new HMac(new SHA1Digest())));
-        }
-    }
-
-    static public class ECIESwithDESede
-        extends IESCipher
-    {
-        public ECIESwithDESede()
-        {
-            super(new IESEngine(new ECDHBasicAgreement(),
-                new KDF2BytesGenerator(new SHA1Digest()),
-                new HMac(new SHA1Digest()),
-                new PaddedBufferedBlockCipher(new DESedeEngine())));
-        }
-    }
-
-    static public class ECIESwithAES
-        extends IESCipher
-    {
-        public ECIESwithAES()
-        {
-            super(new IESEngine(new ECDHBasicAgreement(),
-                new KDF2BytesGenerator(new SHA1Digest()),
-                new HMac(new SHA1Digest()),
-                new PaddedBufferedBlockCipher(new AESEngine())));
         }
     }
 
