@@ -3,6 +3,7 @@ package org.bouncycastle.jce.provider.test;
 import java.lang.reflect.Method;
 
 import org.bouncycastle.jce.X509LDAPCertStoreParameters;
+import org.bouncycastle.jce.provider.X509LDAPCertStoreSpi;
 import org.bouncycastle.util.test.SimpleTest;
 import org.bouncycastle.x509.util.LDAPStoreHelper;
 
@@ -50,6 +51,7 @@ public class LDAPFilterEncodingTest
         X509LDAPCertStoreParameters params = new X509LDAPCertStoreParameters.Builder("ldap://127.0.0.1:1", "dc=example").build();
 
         checkEncoding(new LDAPStoreHelper(params));
+        checkEncoding(new X509LDAPCertStoreSpi(params));
     }
 
     public static void main(String[] args)
