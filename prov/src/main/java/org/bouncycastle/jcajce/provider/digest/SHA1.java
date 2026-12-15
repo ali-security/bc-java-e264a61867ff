@@ -23,9 +23,45 @@ import org.bouncycastle.jcajce.provider.symmetric.util.PBESecretKeyFactory;
 
 public class SHA1
 {
+    /**
+     * Upper bound on the PBKDF2 iteration count honoured by the PBKDF2WithHmacSHA1 key factories.
+     * The count can travel inside an unauthenticated container, so an unbounded count is a
+     * CPU-exhaustion vector. Default 10,000,000.
+     */
+    private static final String PBE_MAX_ITERATION_COUNT = "org.bouncycastle.pbe.max_iteration_count";
+
+    private static final int DEFAULT_MAX_ITERATION_COUNT = 10000000;
+
     private SHA1()
     {
 
+    }
+
+    private static int getMaxIterationCount()
+    {
+        String value;
+        try
+        {
+            value = System.getProperty(PBE_MAX_ITERATION_COUNT);
+        }
+        catch (SecurityException e)
+        {
+            return DEFAULT_MAX_ITERATION_COUNT;
+        }
+
+        if (value == null)
+        {
+            return DEFAULT_MAX_ITERATION_COUNT;
+        }
+
+        try
+        {
+            return Integer.parseInt(value.trim());
+        }
+        catch (NumberFormatException e)
+        {
+            return DEFAULT_MAX_ITERATION_COUNT;
+        }
     }
 
     static public class Digest
@@ -122,6 +158,15 @@ public class SHA1
                 {
                     throw new InvalidKeySpecException("positive iteration count required: "
                         + pbeSpec.getIterationCount());
+                }
+
+                // Defence in depth: bound the iteration count driving PBKDF2 so an over-sized value
+                // reaching the derivation - e.g. via an untrusted PBES2 structure - is rejected.
+                int maxIT = getMaxIterationCount();
+                if (pbeSpec.getIterationCount() > maxIT)
+                {
+                    throw new InvalidKeySpecException("iteration count (" + pbeSpec.getIterationCount()
+                        + ") greater than " + maxIT);
                 }
 
                 if (pbeSpec.getKeyLength() <= 0)
