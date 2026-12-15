@@ -10,6 +10,14 @@ public class BC
     public static class Mappings
         extends AsymmetricAlgorithmProvider
     {
+        /**
+         * Opt in to handling legacy version 0/1 BKS keystores. Those stores derive the HMAC
+         * integrity key at only the digest size in bits (a 16-bit key for SHA-1), which is
+         * brute-forceable offline, so the separate BKS-V1 keystore type is only registered
+         * when this property is set to "true".
+         */
+        private static final String BKS_ENABLE_V1 = "org.bouncycastle.bks.enable_v1";
+
         public Mappings()
         {
         }
@@ -17,11 +25,28 @@ public class BC
         public void configure(ConfigurableProvider provider)
         {
             provider.addAlgorithm("KeyStore.BKS", PREFIX + "BcKeyStoreSpi$Std");
-            provider.addAlgorithm("KeyStore.BKS-V1", PREFIX + "BcKeyStoreSpi$Version1");
+
+            if (isBksV1Enabled())
+            {
+                provider.addAlgorithm("KeyStore.BKS-V1", PREFIX + "BcKeyStoreSpi$Version1");
+            }
+
             provider.addAlgorithm("KeyStore.BouncyCastle", PREFIX + "BcKeyStoreSpi$BouncyCastleStore");
             provider.addAlgorithm("Alg.Alias.KeyStore.UBER", "BouncyCastle");
             provider.addAlgorithm("Alg.Alias.KeyStore.BOUNCYCASTLE", "BouncyCastle");
             provider.addAlgorithm("Alg.Alias.KeyStore.bouncycastle", "BouncyCastle");
+        }
+
+        private static boolean isBksV1Enabled()
+        {
+            try
+            {
+                return "true".equalsIgnoreCase(System.getProperty(BKS_ENABLE_V1));
+            }
+            catch (SecurityException e)
+            {
+                return false;
+            }
         }
     }
 }
